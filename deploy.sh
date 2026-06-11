@@ -45,11 +45,11 @@ else
 fi
 
 # ── 4. Apply nginx ConfigMap + Deployment + Service ──────────────────────────
-# envsubst allow-list: only substitute NAMESPACE.
-# The nginx.conf contains no ${VAR} placeholders so there is no risk of
-# accidental blanking; the allow-list is kept as a safety belt regardless.
+# envsubst allow-list: ONLY substitute these vars.
+# CRITICAL: nginx.conf uses $host, $uri, $remote_addr, etc. — bare envsubst
+# would blank them. The allow-list is mandatory, not optional.
 K8S_DIR="$SCRIPT_DIR/k8s"
-ENVSUBST_VARS='${NAMESPACE}'
+ENVSUBST_VARS='${NAMESPACE} ${UMAMI_SEENI_PHOTOS_ID} ${UMAMI_SEENI_CHORES_ID}'
 
 echo "Applying k8s manifests (envsubst → kubectl apply)..."
 for f in \

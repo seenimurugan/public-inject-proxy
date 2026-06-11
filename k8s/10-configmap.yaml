@@ -118,7 +118,7 @@ data:
 
           # Inject Umami script just before </head> on HTML responses only.
           sub_filter '</head>'
-            '<script defer src="/_umami/script.js" data-website-id="72cd9142-19dc-4814-bcb7-e72fc19d0c29" data-host-url="/_umami"></script></head>';
+            '<script defer src="/_umami/script.js" data-website-id="${UMAMI_SEENI_PHOTOS_ID}" data-host-url="/_umami"></script></head>';
           sub_filter_once on;
           sub_filter_types text/html;
         }
@@ -184,7 +184,7 @@ data:
           proxy_buffering off;
 
           sub_filter '</head>'
-            '<script defer src="/_umami/script.js" data-website-id="01505d29-3979-4ff8-9637-509f9fcaa369" data-host-url="/_umami"></script></head>';
+            '<script defer src="/_umami/script.js" data-website-id="${UMAMI_SEENI_CHORES_ID}" data-host-url="/_umami"></script></head>';
           sub_filter_once on;
           sub_filter_types text/html;
         }

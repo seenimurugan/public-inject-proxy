@@ -1,0 +1,20 @@
+# ClusterIP Service for public-inject-proxy nginx
+# Exposes port 80 within the homelab namespace.
+# Tailscale Funnel ingresses for seeni-photos and seeni-chores point here.
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: public-inject-proxy
+  namespace: ${NAMESPACE}
+  labels:
+    app: public-inject-proxy
+spec:
+  selector:
+    app: public-inject-proxy
+  ports:
+    - name: http
+      port: 80
+      targetPort: 80
+      protocol: TCP
+  type: ClusterIP

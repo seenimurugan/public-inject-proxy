@@ -1,0 +1,163 @@
+# nginx ConfigMap for public-inject-proxy
+# Injects Umami tracking script into HTML responses for the two public Funnel apps:
+#   seeni-photos.stoat-perch.ts.net  → immich-public-proxy.homelab.svc.cluster.local:3000
+#   seeni-chores.stoat-perch.ts.net  → chores-frontend:80 (/) + chores-backend:8080 (/api, /actuator)
+#
+# Umami dashboard is NOT exposed via Funnel — only /_umami/script.js and /_umami/api/send
+# are proxied under each public domain. Private tailnet URLs bypass nginx entirely.
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: public-inject-proxy-config
+  namespace: ${NAMESPACE}
+data:
+  nginx.conf: |
+    user nginx;
+    worker_processes auto;
+    error_log /var/log/nginx/error.log warn;
+    pid /var/run/nginx.pid;
+
+    events {
+      worker_connections 1024;
+    }
+
+    http {
+      include /etc/nginx/mime.types;
+      default_type application/octet-stream;
+
+      log_format main '$remote_addr - $remote_user [$time_local] '
+                      '"$request" $status $body_bytes_sent '
+                      '"$http_referer" "$http_user_agent" '
+                      'upstream="$upstream_addr" host="$host"';
+      access_log /var/log/nginx/access.log main;
+
+      sendfile on;
+      tcp_nopush on;
+      keepalive_timeout 65;
+
+      # sub_filter operates on uncompressed bodies only.
+      # We force Accept-Encoding: "" on proxied requests so backends don't
+      # gzip their HTML responses. Binary/media content is unaffected.
+      gzip off;
+
+      # ── seeni-photos upstream ──────────────────────────────────────────────
+      upstream immich_public {
+        server immich-public-proxy.homelab.svc.cluster.local:3000;
+      }
+
+      # ── seeni-chores upstreams ─────────────────────────────────────────────
+      upstream chores_frontend {
+        server chores-frontend.homelab.svc.cluster.local:80;
+      }
+      upstream chores_backend {
+        server chores-backend.homelab.svc.cluster.local:8080;
+      }
+
+      # ── Umami upstream (shared by both server blocks) ──────────────────────
+      upstream umami {
+        server umami.homelab.svc.cluster.local:3000;
+      }
+
+      # ── seeni-photos server block ──────────────────────────────────────────
+      # Also the default_server so tests from inside the cluster via SVC DNS
+      # (which don't set a matching Host) still hit the photos gallery.
+      server {
+        listen 80 default_server;
+        server_name seeni-photos.stoat-perch.ts.net _;
+
+        # ── Umami collection endpoint (/_umami/ prefix → umami /) ───────────
+        # Trailing slash on proxy_pass strips /_umami/ before forwarding.
+        # script.js  → /script.js
+        # api/send   → /api/send
+        location /_umami/ {
+          proxy_pass http://umami/;
+          proxy_set_header Host $host;
+          proxy_set_header X-Real-IP $remote_addr;
+          proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+          proxy_set_header X-Forwarded-Proto $scheme;
+          # No sub_filter here — umami serves JS/JSON, not HTML pages.
+        }
+
+        # ── Main app proxy ────────────────────────────────────────────────────
+        location / {
+          proxy_pass http://immich_public;
+          proxy_set_header Host $host;
+          proxy_set_header X-Real-IP $remote_addr;
+          proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+          proxy_set_header X-Forwarded-Proto $scheme;
+          proxy_set_header X-Original-URI $request_uri;
+
+          # Disable Accept-Encoding so backend returns uncompressed HTML.
+          # sub_filter cannot match inside gzip streams.
+          proxy_set_header Accept-Encoding "";
+
+          # Do NOT buffer — Immich streams video via 206 Partial Content.
+          # Buffering would break range-based media streaming.
+          proxy_buffering off;
+          proxy_request_buffering off;
+
+          # Pass range/conditional headers through so 206 works correctly.
+          proxy_set_header Range $http_range;
+          proxy_set_header If-Range $http_if_range;
+
+          # Inject Umami script just before </head> on HTML responses only.
+          sub_filter '</head>'
+            '<script defer src="/_umami/script.js" data-website-id="72cd9142-19dc-4814-bcb7-e72fc19d0c29" data-host-url="/_umami"></script></head>';
+          sub_filter_once on;
+          sub_filter_types text/html;
+        }
+      }
+
+      # ── seeni-chores server block ──────────────────────────────────────────
+      server {
+        listen 80;
+        server_name seeni-chores.stoat-perch.ts.net;
+
+        # ── Umami collection endpoint ────────────────────────────────────────
+        location /_umami/ {
+          proxy_pass http://umami/;
+          proxy_set_header Host $host;
+          proxy_set_header X-Real-IP $remote_addr;
+          proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+          proxy_set_header X-Forwarded-Proto $scheme;
+        }
+
+        # ── API / actuator → chores-backend ──────────────────────────────────
+        location /api {
+          proxy_pass http://chores_backend;
+          proxy_set_header Host $host;
+          proxy_set_header X-Real-IP $remote_addr;
+          proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+          proxy_set_header X-Forwarded-Proto $scheme;
+          proxy_set_header Accept-Encoding "";
+          proxy_buffering off;
+        }
+
+        location /actuator {
+          proxy_pass http://chores_backend;
+          proxy_set_header Host $host;
+          proxy_set_header X-Real-IP $remote_addr;
+          proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+          proxy_set_header X-Forwarded-Proto $scheme;
+          proxy_set_header Accept-Encoding "";
+          proxy_buffering off;
+        }
+
+        # ── Frontend → chores-frontend ────────────────────────────────────────
+        location / {
+          proxy_pass http://chores_frontend;
+          proxy_set_header Host $host;
+          proxy_set_header X-Real-IP $remote_addr;
+          proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+          proxy_set_header X-Forwarded-Proto $scheme;
+          proxy_set_header Accept-Encoding "";
+          proxy_buffering off;
+
+          sub_filter '</head>'
+            '<script defer src="/_umami/script.js" data-website-id="01505d29-3979-4ff8-9637-509f9fcaa369" data-host-url="/_umami"></script></head>';
+          sub_filter_once on;
+          sub_filter_types text/html;
+        }
+      }
+    }

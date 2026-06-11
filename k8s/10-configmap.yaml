@@ -67,16 +67,31 @@ data:
         server_name seeni-photos.stoat-perch.ts.net _;
 
         # ── Umami collection endpoint (/_umami/ prefix → umami /) ───────────
-        # Trailing slash on proxy_pass strips /_umami/ before forwarding.
-        # script.js  → /script.js
-        # api/send   → /api/send
-        location /_umami/ {
-          proxy_pass http://umami/;
+        # ONLY script.js (tracker) and api/send (event collection) are exposed.
+        # All other /_umami/* paths return 404 — the Umami admin UI (/, /login,
+        # /settings, /dashboard etc.) is NOT reachable via the public Funnel URL.
+        # Trailing slash on proxy_pass strips /_umami/ prefix before forwarding:
+        #   /_umami/script.js  → /script.js
+        #   /_umami/api/send   → /api/send
+        location = /_umami/script.js {
+          proxy_pass http://umami/script.js;
           proxy_set_header Host $host;
           proxy_set_header X-Real-IP $remote_addr;
           proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
           proxy_set_header X-Forwarded-Proto $scheme;
-          # No sub_filter here — umami serves JS/JSON, not HTML pages.
+        }
+
+        location = /_umami/api/send {
+          proxy_pass http://umami/api/send;
+          proxy_set_header Host $host;
+          proxy_set_header X-Real-IP $remote_addr;
+          proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+          proxy_set_header X-Forwarded-Proto $scheme;
+        }
+
+        # Block everything else under /_umami/ — admin UI stays private.
+        location ^~ /_umami/ {
+          return 404;
         }
 
         # ── Main app proxy ────────────────────────────────────────────────────
@@ -115,12 +130,26 @@ data:
         server_name seeni-chores.stoat-perch.ts.net;
 
         # ── Umami collection endpoint ────────────────────────────────────────
-        location /_umami/ {
-          proxy_pass http://umami/;
+        # ONLY script.js and api/send — Umami admin routes return 404.
+        location = /_umami/script.js {
+          proxy_pass http://umami/script.js;
           proxy_set_header Host $host;
           proxy_set_header X-Real-IP $remote_addr;
           proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
           proxy_set_header X-Forwarded-Proto $scheme;
+        }
+
+        location = /_umami/api/send {
+          proxy_pass http://umami/api/send;
+          proxy_set_header Host $host;
+          proxy_set_header X-Real-IP $remote_addr;
+          proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+          proxy_set_header X-Forwarded-Proto $scheme;
+        }
+
+        # Block everything else under /_umami/ — admin UI stays private.
+        location ^~ /_umami/ {
+          return 404;
         }
 
         # ── API / actuator → chores-backend ──────────────────────────────────

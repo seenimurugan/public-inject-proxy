@@ -66,6 +66,15 @@ data:
         listen 80 default_server;
         server_name seeni-photos.stoat-perch.ts.net _;
 
+        # ── Health probe (self-contained — no upstream dependency) ─────────
+        # liveness + readiness probes hit /healthz so nginx restarts/NotReady
+        # decisions are NOT affected by upstream (immich-public-proxy) being down.
+        location = /healthz {
+          access_log off;
+          add_header Content-Type text/plain;
+          return 200 "ok";
+        }
+
         # ── Umami collection endpoint (/_umami/ prefix → umami /) ───────────
         # ONLY script.js (tracker) and api/send (event collection) are exposed.
         # All other /_umami/* paths return 404 — the Umami admin UI (/, /login,
